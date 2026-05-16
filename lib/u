@@ -1,0 +1,309 @@
+import 'dart:typed_data';
+import 'dart:html' as html;
+import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:excel/excel.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import 'drawe/drawer.dart';
+
+class Homepage extends StatefulWidget {
+  const Homepage({super.key});
+
+  @override
+  State<Homepage> createState() => _HomepageState();
+}
+
+class _HomepageState extends State<Homepage> {
+  String? fileName;
+  List<Map<String, dynamic>> reportData = [];
+  int numberOfDays = 8;
+  bool sortByPercentage = true;
+
+  Map<String, Map<String, String>> stationInfoMap = {};
+  List<String> selectedZones = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStationInfo();
+  }
+
+  /// ---------------- LOAD STATION INFO ----------------
+  Future<void> _loadStationInfo() async {
+    final snapshot =
+    await FirebaseFirestore.instance.collection("All Stations").get();
+
+    final Map<String, Map<String, String>> temp = {};
+
+    for (var doc in snapshot.docs) {
+      final data = doc.data();
+      final station = data["name"]?.toString().trim();
+      final zone = data["zone"]?.toString().trim();
+      final me = data["ME"]?.toString().trim();
+
+      if (station != null && station.isNotEmpty) {
+        temp[station] = {
+          "zone": zone ?? "Unknown Zone",
+          "ME": me ?? "Unknown ME",
+        };
+      }
+    }
+
+    setState(() => stationInfoMap = temp);
+  }
+
+  String getZoneForStation(String station) =>
+      stationInfoMap[station]?["zone"] ?? "Unknown Zone";
+
+  String getMEForStation(String station) =>
+      stationInfoMap[station]?["ME"] ?? "Unknown ME";
+
+  List<String> getZoneList() {
+    final zones =
+    stationInfoMap.values.map((e) => e["zone"]!).toSet().toList();
+    zones.sort();
+    return zones;
+  }
+
+  /// ---------------- PICK & PROCESS EXCEL ----------------
+  Future<void> pickAndProcessExcelFile() async {
+    FilePickerResult? result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['xlsx', 'xls'],
+      withData: true,
+    );
+
+    if (result == null) return;
+
+    final Uint8List fileBytes = result.files.single.bytes!;
+    fileName = result.files.single.name;
+
+    final excel = Excel.decodeBytes(fileBytes);
+    final Sheet sheet = excel.tables[excel.tables.keys.first]!;
+
+    int stationCol = -1;
+    for (int i = 0; i < sheet.rows.first.length; i++) {
+      if (sheet.rows.first[i]?.value
+          .toString()
+          .toLowerCase()
+          .contains("station") ==
+          true) {
+        stationCol = i;
+        break;
+      }
+    }
+
+    final Map<String, int> stationCounts = {};
+
+    for (var row in sheet.rows.skip(1)) {
+      final station = row[stationCol]?.value?.toString();
+      if (station != null && station.isNotEmpty) {
+        stationCounts[station] = (stationCounts[station] ?? 0) + 1;
+      }
+    }
+
+    final List<Map<String, dynamic>> tempData = [];
+
+    stationCounts.forEach((station, count) {
+      final entries = (count / 2).ceil();
+      final percentage = (entries / numberOfDays) * 100;
+
+      tempData.add({
+        "station": station,
+        "zone": getZoneForStation(station),
+        "ME": getMEForStation(station),
+        "entries": entries,
+        "percentageValue": percentage,
+        "percentage": percentage.toStringAsFixed(2),
+      });
+    });
+
+    tempData.sort(
+            (a, b) => b["percentageValue"].compareTo(a["percentageValue"]));
+
+    setState(() => reportData = tempData);
+  }
+
+  /// ---------------- ME RANKING LOGIC ----------------
+  List<Map<String, dynamic>> buildMERanking(List<Map<String, dynamic>> data) {
+    final Map<String, List<Map<String, dynamic>>> meStations = {};
+
+    for (var item in data) {
+      final me = item["ME"] ?? "Unknown ME";
+      meStations.putIfAbsent(me, () => []).add(item);
+    }
+
+    final List<Map<String, dynamic>> meList = meStations.entries.map((e) {
+      final totalPct = e.value.fold<double>(
+          0.0, (sum, s) => sum + s["percentageValue"]);
+      final avgPct = totalPct / e.value.length;
+      final totalEntries = e.value.fold<int>(
+        0,
+            (sum, s) => sum + ((s["entries"] ?? 0) as int),
+      );
+
+
+      return {
+        "me": e.key,
+        "averagePercentage": avgPct,
+        "stations": e.value.length,
+        "totalEntries": totalEntries,
+      };
+    }).toList();
+
+    meList.sort(
+            (a, b) => b["averagePercentage"].compareTo(a["averagePercentage"]));
+
+    return meList;
+  }
+
+  String getPositionSuffix(int n) {
+    if (n >= 11 && n <= 13) return "TH";
+    switch (n % 10) {
+      case 1:
+        return "ST";
+      case 2:
+        return "ND";
+      case 3:
+        return "RD";
+      default:
+        return "TH";
+    }
+  }
+
+  /// ---------------- DOWNLOAD EXCEL (WITH ME RANKING) ----------------
+  Future<void> downloadReportAsExcel(List<Map<String, dynamic>> data) async {
+    final excel = Excel.createExcel();
+    final sheet = excel['Report'];
+
+    sheet.appendRow([
+      TextCellValue("Station"),
+      TextCellValue("Zone"),
+      TextCellValue("ME"),
+      TextCellValue("Entries"),
+      TextCellValue("Percentage"),
+    ]);
+
+    for (var item in data) {
+      sheet.appendRow([
+        TextCellValue(item["station"]),
+        TextCellValue(item["zone"]),
+        TextCellValue(item["ME"]),
+        IntCellValue(item["entries"]),
+        TextCellValue("${item["percentage"]}%"),
+      ]);
+    }
+
+    /// ---------- ME RANKING ----------
+    sheet.appendRow([TextCellValue("")]);
+    sheet.appendRow(
+        [TextCellValue("ME RANKING (BY AVERAGE PERCENTAGE)")]);
+
+    final meRanking = buildMERanking(data);
+
+    int rank = 0;
+    double prevAvg = -1;
+    int displayRank = 0;
+
+    for (var me in meRanking) {
+      rank++;
+      if (me["averagePercentage"] != prevAvg) {
+        displayRank = rank;
+      }
+      prevAvg = me["averagePercentage"];
+
+      sheet.appendRow([
+        TextCellValue(
+          "${me["me"]} - POSITION: "
+              "$displayRank${getPositionSuffix(displayRank)} "
+              "- Avg: ${me["averagePercentage"].toStringAsFixed(2)}% "
+              "- Stations: ${me["stations"]} "
+              "- TotalEntries: ${me["totalEntries"]}",
+        ),
+      ]);
+    }
+
+    final bytes = excel.encode()!;
+    final blob = html.Blob(
+        [bytes],
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+    final url = html.Url.createObjectUrlFromBlob(blob);
+    html.AnchorElement(href: url)
+      ..setAttribute("download", fileName ?? "report.xlsx")
+      ..click();
+    html.Url.revokeObjectUrl(url);
+  }
+
+  /// ---------------- UI ----------------
+  @override
+  Widget build(BuildContext context) {
+    final filteredData = selectedZones.isEmpty
+        ? reportData
+        : reportData
+        .where((e) => selectedZones.contains(e["zone"]))
+        .toList();
+
+    return Scaffold(
+      drawer: Drawer(child: AddDrawer()),
+      appBar: AppBar(
+        title: const Text("📊 GoSalesLog"),
+        backgroundColor: Colors.amber,
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            ElevatedButton.icon(
+              onPressed: pickAndProcessExcelFile,
+              icon: const Icon(Icons.upload_file),
+              label: const Text("Upload goEntries Sheet"),
+            ),
+            const SizedBox(height: 10),
+
+            Wrap(
+              spacing: 6,
+              children: getZoneList().map((zone) {
+                return FilterChip(
+                  label: Text(zone),
+                  selected: selectedZones.contains(zone),
+                  onSelected: (v) {
+                    setState(() {
+                      v ? selectedZones.add(zone) : selectedZones.remove(zone);
+                    });
+                  },
+                );
+              }).toList(),
+            ),
+
+            const SizedBox(height: 10),
+
+            ElevatedButton.icon(
+              onPressed: () => downloadReportAsExcel(filteredData),
+              icon: const Icon(Icons.download),
+              label: const Text("Download Excel"),
+            ),
+
+            const SizedBox(height: 10),
+
+            Expanded(
+              child: ListView.builder(
+                itemCount: filteredData.length,
+                itemBuilder: (_, i) {
+                  final item = filteredData[i];
+                  return ListTile(
+                    title: Text(item["station"]),
+                    subtitle:
+                    Text("ME: ${item["ME"]} | Zone: ${item["zone"]}"),
+                    trailing: Text("${item["percentage"]}%"),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

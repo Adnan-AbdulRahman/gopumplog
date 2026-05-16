@@ -1,0 +1,8 @@
+{
+  "projects": {
+    "pumpreport": "gopumpreport",
+    "default": "gopumpreport"
+  },
+  "targets": {},
+  "etags": {}
+}

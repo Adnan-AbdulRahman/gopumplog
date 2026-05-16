@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "878152495268",
+    "project_id": "gopumpreport",
+    "storage_bucket": "gopumpreport.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:878152495268:android:926a8592ecbb60256df631",
+        "android_client_info": {
+          "package_name": "com.officialgopumpreport.officialgopumpreport"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDu9-AvZgCDCSBqsJ5hs4eU-RlALH7-aPY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

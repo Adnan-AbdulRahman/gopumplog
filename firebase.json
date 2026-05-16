@@ -1,0 +1,39 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "gopumpreport",
+          "appId": "1:878152495268:android:926a8592ecbb60256df631",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "gopumpreport",
+          "configurations": {
+            "android": "1:878152495268:android:926a8592ecbb60256df631",
+            "ios": "1:878152495268:ios:06ae6260191223b16df631",
+            "macos": "1:878152495268:ios:06ae6260191223b16df631",
+            "web": "1:878152495268:web:3f3f144976051c536df631",
+            "windows": "1:878152495268:web:d3c7d9126ee625226df631"
+          }
+        }
+      }
+    }
+  },
+  "hosting": {
+    "public": "build/web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}
